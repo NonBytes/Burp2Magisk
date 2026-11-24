@@ -30,12 +30,17 @@ The shell scripts remain the single implementation of certificate conversion,
 preview and ZIP assembly. Do not duplicate this logic in the GUI. Temporary
 directories are unique to each build. Packaging failures must preserve an
 existing output. Backend logs are written to disk; only their final bytes are
-read on failure. `der-to-magisk.sh` accepts one output directory followed by
-one or more certificate paths; the module id is derived from the sorted set
-of subject hashes so rebuilding the same certificate set keeps the same id,
-while a different set gets its own. `burp-ca-info.sh` never writes a file; it
-only validates and prints a certificate's subject, expiry and subject hash so
-the GUI can preview a selection before building.
+read on failure. `der-to-magisk.sh` accepts an output directory, one
+certificate path, and an optional free-form project name. The module id is
+derived from the certificate's subject hash, plus a sanitized slug of the
+project name when one is given, so the same certificate installs as separate
+modules for different projects instead of one overwriting another. The
+project string reaches `module.prop` only through `printf`, never a shell
+heredoc, and has every control character (including newlines) stripped before
+use, so it can neither run as shell code nor corrupt the file's one-key-per-line
+format. `burp-ca-info.sh` never writes a file; it only validates and prints a
+certificate's subject, expiry and subject hash so the GUI can preview a
+selection before building.
 
 `ADBInstaller` is the one component that reaches outside the Mac. Detecting a
 device (`adb devices`) performs no action on the phone; pushing a ZIP,
@@ -54,13 +59,13 @@ bash build.sh
 ```
 
 The integration suite creates disposable test certificates, checks DER/PEM and
-quoted/Unicode filenames, examines the actual certificate in the ZIP, bundles
-multiple certificates into one ZIP, dedupes an identical certificate supplied
-twice, rejects non-CA/malformed/bundled input (including when mixed into a
-multi-certificate batch), verifies failed conversions preserve a prior
-destination, and checks certificate preview. Fixtures and private keys are
-removed automatically and are never committed. These tests do not install a
-module or prove Android boot compatibility.
+quoted/Unicode filenames, examines the actual certificate in the ZIP, rejects
+non-CA/malformed/bundled input, verifies failed conversions preserve a prior
+destination, checks certificate preview, and confirms a project name is
+slugged into the module id/name and can never inject shell syntax or corrupt
+`module.prop`. Fixtures and private keys are removed automatically and are
+never committed. These tests do not install a module or prove Android boot
+compatibility.
 
 Format Swift with `xcrun swift-format format --in-place --recursive Sources scripts Tests`.
 The repository's `.swift-format` uses four spaces and a 100-column target. Keep

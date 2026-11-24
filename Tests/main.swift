@@ -60,6 +60,62 @@ do {
         try require(cert == canonical, "Archive certificate changed")
     }
 
+    let hash1 = try subjectHash(fixture.appendingPathComponent("ca.pem"))
+
+    let plainProp = String(
+        decoding: try command("/usr/bin/unzip", ["-p", destination.path, "module.prop"]),
+        as: UTF8.self)
+    try require(
+        plainProp.contains("id=burp_ca_\(hash1)"),
+        "Module id without a project should stay hash-only")
+
+    // A project name produces its own module id, so the same certificate can be
+    // installed for two projects at once without one overwriting the other.
+    let projectDestination = fixture.appendingPathComponent("project.zip")
+    try builder.build(
+        certificate: fixture.appendingPathComponent("ca.pem"),
+        project: "Client ABC Pentest", destination: projectDestination)
+    let projectProp = String(
+        decoding: try command("/usr/bin/unzip", ["-p", projectDestination.path, "module.prop"]),
+        as: UTF8.self)
+    try require(
+        projectProp.contains("id=burp_ca_client_abc_pentest_\(hash1)"),
+        "Project name should be slugged into the module id")
+    try require(
+        projectProp.contains("name=Burp CA - Client ABC Pentest (\(hash1))"),
+        "Project name should appear in the module's display name")
+
+    // A project name is attacker-controlled free text handed to a shell script;
+    // it must never be able to inject shell syntax or corrupt module.prop's
+    // one-key-per-line format by smuggling in a newline.
+    let injectionMarker = fixture.appendingPathComponent("injection-marker")
+    let injectedDestination = fixture.appendingPathComponent("injected.zip")
+    try builder.build(
+        certificate: fixture.appendingPathComponent("ca.pem"),
+        project: "$(touch \(injectionMarker.path))\nid=evil", destination: injectedDestination)
+    try require(
+        !FileManager.default.fileExists(atPath: injectionMarker.path),
+        "Project text must never be shell-evaluated")
+    let injectedProp = String(
+        decoding: try command("/usr/bin/unzip", ["-p", injectedDestination.path, "module.prop"]),
+        as: UTF8.self)
+    try require(
+        injectedProp.filter { $0 == "\n" }.count == 6,
+        "A newline embedded in the project name must not add an extra module.prop line")
+
+    // A project that sanitizes away to nothing (symbols only) falls back to the
+    // no-project module id rather than leaving a dangling separator.
+    let emojiDestination = fixture.appendingPathComponent("emoji.zip")
+    try builder.build(
+        certificate: fixture.appendingPathComponent("ca.pem"),
+        project: "🎯🎯🎯", destination: emojiDestination)
+    let emojiProp = String(
+        decoding: try command("/usr/bin/unzip", ["-p", emojiDestination.path, "module.prop"]),
+        as: UTF8.self)
+    try require(
+        emojiProp.contains("id=burp_ca_\(hash1)"),
+        "A project that sanitizes to nothing should fall back to the hash-only id")
+
     let existing = try Data(contentsOf: destination)
     for name in ["leaf.pem", "bundle.pem", "malformed.der", "missing.der"] {
         try expectFailure {
@@ -75,7 +131,6 @@ do {
     }
 
     // Preview/inspection never writes any file and reports the same subject hash.
-    let hash1 = try subjectHash(fixture.appendingPathComponent("ca.pem"))
     let preview = try builder.inspect(certificate: fixture.appendingPathComponent("ca.pem"))
     try require(preview.hash == hash1, "Preview hash should match subject_hash_old")
     try require(preview.subject.contains("CN="), "Preview subject should include the CN")

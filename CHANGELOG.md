@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Add an optional **Project** label above the metric cards. When set, it is woven into the
+  Magisk module's id and display name (e.g. `Burp CA - Client ABC Pentest (<hash>)`), so
+  certificates for different engagements install as separate modules and are easy to tell
+  apart in the Magisk app's module list. The last-used project name is remembered between
+  launches. The project text is passed to the packaging script as plain data (via `printf`,
+  never a shell heredoc) and has its control characters, including newlines, stripped before
+  use, so it can neither execute shell syntax nor corrupt `module.prop`'s one-key-per-line format.
+
 ## 1.1.1
 
 - Add a standard macOS main menu (`App`, `File`, `Window`) so system keyboard shortcuts (`⌘Q`, `⌘W`, `⌘O`, `⌘H`, `⌘M`) work properly.

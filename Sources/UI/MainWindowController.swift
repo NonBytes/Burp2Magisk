@@ -1,7 +1,7 @@
 import Cocoa
 import UniformTypeIdentifiers
 
-final class MainWindowController: NSObject {
+final class MainWindowController: NSObject, NSTextFieldDelegate {
     private var window: NSWindow!
     private var entry: CertificateEntry?
     private(set) var isBuilding = false
@@ -34,6 +34,7 @@ final class MainWindowController: NSObject {
 
     private static let recentDefaultsKey = "RecentCertificatePaths"
     private static let recentLimit = 6
+    private static let projectDefaultsKey = "LastProjectName"
 
     // Header
     private let headerTitle = NSTextField(labelWithString: "Burp2Magisk")
@@ -46,6 +47,12 @@ final class MainWindowController: NSObject {
     private let certificateMicro = Theme.microLabel("Certificate")
     private let dropZone = DropCardView()
     private let certificateRow = CertificateRowView()
+
+    // Project label row — shown in the generated Magisk module's name so
+    // certificates for different engagements are easy to tell apart later.
+    private let projectCard = CardView()
+    private let projectIcon = SymbolImageView(symbol: "tag.fill", pointSize: 14, tint: Theme.accent)
+    private let projectField = NSTextField()
 
     // Metric cards
     private let metricStack = NSStackView()
@@ -86,13 +93,13 @@ final class MainWindowController: NSObject {
 
     func showWindow() {
         configureViews()
-        let contentRect = NSRect(x: 0, y: 0, width: 760, height: 534)
+        let contentRect = NSRect(x: 0, y: 0, width: 760, height: 584)
         window = NSWindow(
             contentRect: contentRect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         window.title = "Burp2Magisk"
         window.subtitle = "Convert Burp CA to Magisk module"
-        window.contentMinSize = NSSize(width: 720, height: 518)
+        window.contentMinSize = NSSize(width: 720, height: 568)
         let backdrop = WindowBackdropView(frame: contentRect)
         window.contentView = backdrop
         installLayout(in: backdrop)
@@ -122,6 +129,21 @@ final class MainWindowController: NSObject {
         certificateRow.isHidden = true
         certificateRow.onRemove = { [weak self] in self?.clearSelection() }
         certificateRow.onReplace = { [weak self] in self?.pick() }
+
+        projectCard.cornerRadius = 10
+        projectField.isBordered = false
+        projectField.drawsBackground = false
+        projectField.focusRingType = .none
+        projectField.font = .systemFont(ofSize: 12)
+        projectField.placeholderString = "Project name (optional) — shown in the module list"
+        projectField.stringValue =
+            UserDefaults.standard.string(forKey: Self.projectDefaultsKey) ?? ""
+        projectField.target = self
+        projectField.action = #selector(projectFieldChanged)
+        projectField.delegate = self
+        projectField.toolTip =
+            "Label this certificate by client or engagement. Certificates with different "
+            + "project names install as separate Magisk modules instead of overwriting each other."
 
         dropZone.onFile = { [weak self] url in self?.selectCertificate(url) }
         dropZone.onBrowse = { [weak self] in self?.pick() }
@@ -162,7 +184,7 @@ final class MainWindowController: NSObject {
 
     private func installLayout(in content: NSView) {
         for view in [
-            headerTitle, headerSubtitle, statusPill, heroCard, metricStack, banner,
+            headerTitle, headerSubtitle, statusPill, heroCard, projectCard, metricStack, banner,
             quickActionsLabel, tileStack,
         ] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -171,6 +193,10 @@ final class MainWindowController: NSObject {
         for view in [certificateMicro, dropZone, certificateRow] {
             view.translatesAutoresizingMaskIntoConstraints = false
             heroCard.addSubview(view)
+        }
+        for view in [projectIcon, projectField] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            projectCard.addSubview(view)
         }
         for view in [statusIcon, spinner, statusLabel, ctaButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -222,8 +248,23 @@ final class MainWindowController: NSObject {
             certificateRow.leadingAnchor.constraint(equalTo: dropZone.leadingAnchor),
             certificateRow.trailingAnchor.constraint(equalTo: dropZone.trailingAnchor),
 
+            // Project label
+            projectCard.topAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: 12),
+            projectCard.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            projectCard.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            projectCard.heightAnchor.constraint(equalToConstant: 38),
+            projectIcon.leadingAnchor.constraint(equalTo: projectCard.leadingAnchor, constant: 14),
+            projectIcon.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
+            projectIcon.widthAnchor.constraint(equalToConstant: 14),
+            projectIcon.heightAnchor.constraint(equalToConstant: 14),
+            projectField.leadingAnchor.constraint(
+                equalTo: projectIcon.trailingAnchor, constant: 10),
+            projectField.trailingAnchor.constraint(
+                equalTo: projectCard.trailingAnchor, constant: -14),
+            projectField.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
+
             // Metric row
-            metricStack.topAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: 12),
+            metricStack.topAnchor.constraint(equalTo: projectCard.bottomAnchor, constant: 12),
             metricStack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             metricStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             metricStack.heightAnchor.constraint(equalToConstant: 90),
@@ -287,6 +328,19 @@ final class MainWindowController: NSObject {
     private var canBuild: Bool {
         if case .valid = entry?.state { return true }
         return false
+    }
+
+    private var currentProject: String {
+        projectField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @objc private func projectFieldChanged() {
+        UserDefaults.standard.set(currentProject, forKey: Self.projectDefaultsKey)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard notification.object as? NSTextField === projectField else { return }
+        projectFieldChanged()
     }
 
     private var hasRecentFiles: Bool {
@@ -558,13 +612,15 @@ final class MainWindowController: NSObject {
         panel.nameFieldStringValue = "BurpCA-Magisk.zip"
         panel.allowedContentTypes = [.zip]
         guard panel.runModal() == .OK, let destination = panel.url else { return }
+        let project = currentProject
         setBusy(true)
         setStatus("Validating certificate and building ZIP…", kind: .ready)
         let builder = ModuleBuilder(resourcesURL: Bundle.main.resourceURL)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let errorMessage: String?
             do {
-                try builder.build(certificate: certificate, destination: destination)
+                try builder.build(
+                    certificate: certificate, project: project, destination: destination)
                 errorMessage = nil
             } catch {
                 errorMessage = error.localizedDescription
@@ -581,8 +637,9 @@ final class MainWindowController: NSObject {
                     alert.alertStyle = .warning
                     alert.runModal()
                 } else {
+                    let suffix = project.isEmpty ? "" : " for \(project)"
                     self.setSuccessStatus(
-                        "Created \(destination.lastPathComponent)\nInstall it in Magisk and reboot your device"
+                        "Created \(destination.lastPathComponent)\(suffix)\nInstall it in Magisk and reboot your device"
                     )
                     self.rememberRecent(certificate)
                     NSWorkspace.shared.activateFileViewerSelecting([destination])
@@ -648,6 +705,7 @@ final class MainWindowController: NSObject {
 
     private func performADBInstall(device: ADBInstaller.Device) {
         guard canBuild, !isActive, let certificate = entry?.url else { return }
+        let project = currentProject
         let builder = ModuleBuilder(resourcesURL: Bundle.main.resourceURL)
         isInstalling = true
         updateControlsForActivity()
@@ -662,7 +720,7 @@ final class MainWindowController: NSObject {
                     at: temporary, withIntermediateDirectories: false)
                 defer { try? FileManager.default.removeItem(at: temporary) }
                 let zipURL = temporary.appendingPathComponent("BurpCA-Magisk.zip")
-                try builder.build(certificate: certificate, destination: zipURL)
+                try builder.build(certificate: certificate, project: project, destination: zipURL)
                 try ADBInstaller().install(zip: zipURL, onto: device)
                 errorMessage = nil
             } catch {

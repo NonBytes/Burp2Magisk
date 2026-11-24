@@ -19,6 +19,7 @@ shasum -a 256 -c SHA256SUMS.txt
 - **Single-certificate workflow**: Drag and drop a `.der` or `.pem` CA certificate, pick one via **Choose File**, or reopen from **Recent**.
 - **Live certificate inspection**: Validates X.509 `Basic Constraints: CA:TRUE`, rejects malformed files, PEM bundles, and private keys, and displays live **CA Status**, **Expiration**, **Subject Hash** (`<subject_hash_old>.0`), file format/size, and subject details before packaging.
 - **Magisk module export**: Builds a ready-to-flash `BurpCA-Magisk.zip` supporting both legacy `/system/etc/security/cacerts` and Android 14+ Conscrypt APEX (`/apex/com.android.conscrypt/cacerts`).
+- **Optional project label**: Tag a certificate with a client or engagement name before building. It's woven into the Magisk module's id and display name, so it shows up in the Magisk app's module list and different projects install as separate modules instead of overwriting one another.
 - **Opt-in one-click ADB install**: Automatically detects authorized `adb` devices (read-only `adb devices`; never modifies the device automatically). Click **Install via ADB** right after selecting a valid certificate to build, push, and run `magisk --install-module`. Rebooting always requires an explicit separate confirmation.
 - **Self-contained & native**: Zero external dependencies; uses macOS built-in `openssl`, `zip`, and `unzip`. Supports both Light and Dark appearances.
 
@@ -26,10 +27,11 @@ shasum -a 256 -c SHA256SUMS.txt
 
 1. Unzip `Burp2Magisk-macOS.zip`, drag `Burp2Magisk.app` into `/Applications`, and launch it.
 2. Drop your Burp CA certificate (`.der` or `.pem`) into the **CERTIFICATE** card, or click **Choose File**.
-3. Choose either:
+3. Optionally type a **Project** name (e.g. a client or engagement) — it appears in the module's name in the Magisk app, and certificates for different projects install as separate modules.
+4. Choose either:
    - **Create ZIP** to save `BurpCA-Magisk.zip` and flash it manually in Magisk, or
    - **Install via ADB** (when an authorized rooted Android device is connected via USB debugging) to install directly.
-4. Reboot your Android device to apply the module.
+5. Reboot your Android device to apply the module.
 
 > [!NOTE]
 > Burp2Magisk does not modify the macOS trust store and does not bypass certificate pinning. Android compatibility depends on your device, ROM, and Magisk setup.
@@ -82,6 +84,6 @@ scripts/test.sh          Runs integration tests headless
 The module template lives in `Resources/ModuleTemplate/` and follows the [Magisk Developer Guide](https://topjohnwu.github.io/Magisk/guides.html) (`module.prop` + `customize.sh`, for installation via the Magisk app or `magisk --install-module`; recovery flashing is not supported).
 
 - **Legacy system store**: Handled by Magisk's standard system overlay.
-- **Conscrypt APEX store (Android 14+)**: Snapshots existing system CAs and mounts a volatile `tmpfs` overlay inside `init`'s mount namespace during `post-fs-data`, rolling back on failure without modifying underlying APEX files. Boot logs are written to `/data/adb/modules/burp_ca_<hash>/boot.log`.
+- **Conscrypt APEX store (Android 14+)**: Snapshots existing system CAs and mounts a volatile `tmpfs` overlay inside `init`'s mount namespace during `post-fs-data`, rolling back on failure without modifying underlying APEX files. Boot logs are written to `/data/adb/modules/burp_ca_<hash>/boot.log` (or `burp_ca_<project>_<hash>` when a project name was set).
 
 The current scripts were written from scratch for Burp2Magisk with no external template ZIP downloads; `Resources/ModuleTemplate/LICENSE` retains the original GPL-3.0 notice from earlier project history.

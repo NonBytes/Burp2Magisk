@@ -42,7 +42,11 @@ struct ModuleBuilder {
         let expired: Bool
     }
 
-    func build(certificate: URL, destination: URL) throws {
+    /// `project` is an optional free-form label (e.g. a client or engagement
+    /// name); when non-empty it is woven into the module id and display name
+    /// so certificates for different projects install as separate Magisk
+    /// modules instead of one overwriting another.
+    func build(certificate: URL, project: String = "", destination: URL) throws {
         guard let resourcesURL,
             FileManager.default.isReadableFile(
                 atPath: resourcesURL.appendingPathComponent("der-to-magisk.sh").path
@@ -67,6 +71,7 @@ struct ModuleBuilder {
             resourcesURL.appendingPathComponent("der-to-magisk.sh").path,
             output.path,
             certificate.path,
+            project,
         ]
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
