@@ -6,16 +6,21 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     private var entry: CertificateEntry?
     private(set) var isBuilding = false
     private(set) var isInstalling = false
-    private var isActive: Bool { isBuilding || isInstalling }
+    private var isFetching = false
+    private var isActive: Bool { isBuilding || isInstalling || isFetching }
     private var pendingInstallDevices: [ADBInstaller.Device] = []
     private var adbFound = false
     private var adbChecked = false
     private var adbCheckGeneration = 0
     private var inspectionGeneration = 0
     private var windowObserver: NSObjectProtocol?
+    private let certStore = SavedCertStore()
+    private var savedPopover: NSPopover?
+    private var fetchedTempDir: URL?
 
     deinit {
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
+        if let fetchedTempDir { try? FileManager.default.removeItem(at: fetchedTempDir) }
     }
 
     private enum StatusKind { case idle, ready, error }
@@ -23,6 +28,8 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     /// The selected certificate and the state of its background preview.
     private struct CertificateEntry {
         let url: URL
+        let displayName: String
+        let saveAfterValidation: Bool
         var state: State
 
         enum State {
@@ -32,9 +39,8 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         }
     }
 
-    private static let recentDefaultsKey = "RecentCertificatePaths"
-    private static let recentLimit = 6
     private static let projectDefaultsKey = "LastProjectName"
+    private static let burpAddressDefaultsKey = "LastBurpProxyAddress"
 
     // Header
     private let headerTitle = NSTextField(labelWithString: "Burp2Magisk")
@@ -48,10 +54,12 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     private let dropZone = DropCardView()
     private let certificateRow = CertificateRowView()
 
-    // Project label row — shown in the generated Magisk module's name so
-    // certificates for different engagements are easy to tell apart later.
+    // Project label row — placed above the certificate card so users can name
+    // the engagement before selecting or fetching a certificate.
     private let projectCard = CardView()
-    private let projectIcon = SymbolImageView(symbol: "tag.fill", pointSize: 14, tint: Theme.accent)
+    private let projectIcon = SymbolImageView(symbol: "tag.fill", pointSize: 13, tint: Theme.accent)
+    private let projectMicro = Theme.microLabel("Project Name")
+    private let projectDivider = NSView()
     private let projectField = NSTextField()
 
     // Metric cards
@@ -82,8 +90,10 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     private let tileStack = NSStackView()
     private let chooseTile = ActionTileView(
         symbol: "doc.badge.plus", tint: Theme.tileBlue, title: "Choose File")
-    private let recentTile = ActionTileView(
-        symbol: "clock.arrow.circlepath", tint: Theme.tileLavender, title: "Recent")
+    private let fetchTile = ActionTileView(
+        symbol: "arrow.down.circle.fill", tint: Theme.tileRose, title: "Fetch Burp")
+    private let savedTile = ActionTileView(
+        symbol: "tray.full.fill", tint: Theme.tileLavender, title: "Saved Certs")
     private let zipTile = ActionTileView(
         symbol: "archivebox.fill", tint: Theme.tileMint, title: "Create ZIP")
     private let adbTile = ActionTileView(
@@ -130,12 +140,16 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         certificateRow.onRemove = { [weak self] in self?.clearSelection() }
         certificateRow.onReplace = { [weak self] in self?.pick() }
 
-        projectCard.cornerRadius = 10
+        projectCard.cornerRadius = 12
+        projectDivider.wantsLayer = true
+        projectDivider.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        projectMicro.setContentHuggingPriority(.required, for: .horizontal)
+        projectMicro.setContentCompressionResistancePriority(.required, for: .horizontal)
         projectField.isBordered = false
         projectField.drawsBackground = false
         projectField.focusRingType = .none
-        projectField.font = .systemFont(ofSize: 12)
-        projectField.placeholderString = "Project name (optional) — shown in the module list"
+        projectField.font = .systemFont(ofSize: 12.5)
+        projectField.placeholderString = "Required — e.g. ClientA (shown in Magisk module list)"
         projectField.stringValue =
             UserDefaults.standard.string(forKey: Self.projectDefaultsKey) ?? ""
         projectField.target = self
@@ -166,8 +180,10 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
 
         chooseTile.onTap = { [weak self] in self?.pick() }
         chooseTile.toolTip = "Choose a certificate file (.der or .pem)"
-        recentTile.onTap = { [weak self] in self?.showRecentMenu() }
-        recentTile.toolTip = "Recently used certificates"
+        fetchTile.onTap = { [weak self] in self?.fetchFromBurp() }
+        fetchTile.toolTip = "Download the CA certificate directly from Burp Proxy (/cert)"
+        savedTile.onTap = { [weak self] in self?.showSavedCertsPopover() }
+        savedTile.toolTip = "Open locally archived CA certificates"
         zipTile.onTap = { [weak self] in self?.makeZip() }
         zipTile.toolTip = "Build a Magisk module ZIP from the selected certificate"
         adbTile.onTap = { [weak self] in self?.installViaADB() }
@@ -194,7 +210,7 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             heroCard.addSubview(view)
         }
-        for view in [projectIcon, projectField] {
+        for view in [projectIcon, projectMicro, projectDivider, projectField] {
             view.translatesAutoresizingMaskIntoConstraints = false
             projectCard.addSubview(view)
         }
@@ -213,9 +229,9 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         }
 
         tileStack.orientation = .horizontal
-        tileStack.spacing = 12
+        tileStack.spacing = 10
         tileStack.distribution = .fillEqually
-        for view in [chooseTile, recentTile, zipTile, adbTile] {
+        for view in [chooseTile, fetchTile, savedTile, zipTile, adbTile] {
             view.translatesAutoresizingMaskIntoConstraints = false
             tileStack.addArrangedSubview(view)
         }
@@ -231,8 +247,31 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
             statusPill.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             statusPill.centerYAnchor.constraint(equalTo: headerTitle.centerYAnchor, constant: 1),
 
+            // Project name
+            projectCard.topAnchor.constraint(equalTo: headerSubtitle.bottomAnchor, constant: 16),
+            projectCard.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            projectCard.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            projectCard.heightAnchor.constraint(equalToConstant: 40),
+            projectIcon.leadingAnchor.constraint(equalTo: projectCard.leadingAnchor, constant: 16),
+            projectIcon.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
+            projectIcon.widthAnchor.constraint(equalToConstant: 14),
+            projectIcon.heightAnchor.constraint(equalToConstant: 14),
+            projectMicro.leadingAnchor.constraint(
+                equalTo: projectIcon.trailingAnchor, constant: 7),
+            projectMicro.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
+            projectDivider.leadingAnchor.constraint(
+                equalTo: projectMicro.trailingAnchor, constant: 12),
+            projectDivider.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
+            projectDivider.widthAnchor.constraint(equalToConstant: 1),
+            projectDivider.heightAnchor.constraint(equalToConstant: 16),
+            projectField.leadingAnchor.constraint(
+                equalTo: projectDivider.trailingAnchor, constant: 12),
+            projectField.trailingAnchor.constraint(
+                equalTo: projectCard.trailingAnchor, constant: -16),
+            projectField.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
+
             // Certificate hero card
-            heroCard.topAnchor.constraint(equalTo: headerSubtitle.bottomAnchor, constant: 18),
+            heroCard.topAnchor.constraint(equalTo: projectCard.bottomAnchor, constant: 12),
             heroCard.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             heroCard.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             heroCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 146),
@@ -248,23 +287,8 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
             certificateRow.leadingAnchor.constraint(equalTo: dropZone.leadingAnchor),
             certificateRow.trailingAnchor.constraint(equalTo: dropZone.trailingAnchor),
 
-            // Project label
-            projectCard.topAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: 12),
-            projectCard.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            projectCard.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            projectCard.heightAnchor.constraint(equalToConstant: 38),
-            projectIcon.leadingAnchor.constraint(equalTo: projectCard.leadingAnchor, constant: 14),
-            projectIcon.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
-            projectIcon.widthAnchor.constraint(equalToConstant: 14),
-            projectIcon.heightAnchor.constraint(equalToConstant: 14),
-            projectField.leadingAnchor.constraint(
-                equalTo: projectIcon.trailingAnchor, constant: 10),
-            projectField.trailingAnchor.constraint(
-                equalTo: projectCard.trailingAnchor, constant: -14),
-            projectField.centerYAnchor.constraint(equalTo: projectCard.centerYAnchor),
-
             // Metric row
-            metricStack.topAnchor.constraint(equalTo: projectCard.bottomAnchor, constant: 12),
+            metricStack.topAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: 12),
             metricStack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             metricStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             metricStack.heightAnchor.constraint(equalToConstant: 90),
@@ -325,9 +349,17 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         updateControlsForActivity()
     }
 
-    private var canBuild: Bool {
+    private var hasValidCertificate: Bool {
         if case .valid = entry?.state { return true }
         return false
+    }
+
+    private var hasProject: Bool {
+        !currentProject.isEmpty
+    }
+
+    private var canBuild: Bool {
+        hasValidCertificate && hasProject
     }
 
     private var currentProject: String {
@@ -336,6 +368,11 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
 
     @objc private func projectFieldChanged() {
         UserDefaults.standard.set(currentProject, forKey: Self.projectDefaultsKey)
+        refreshStatus()
+    }
+
+    @objc private func focusProjectField() {
+        window.makeFirstResponder(projectField)
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -343,17 +380,19 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         projectFieldChanged()
     }
 
-    private var hasRecentFiles: Bool {
-        !(UserDefaults.standard.stringArray(forKey: Self.recentDefaultsKey) ?? []).isEmpty
+    private var hasSavedCerts: Bool {
+        !certStore.list().isEmpty
     }
 
     private func updateControlsForActivity() {
         let active = isActive
         dropZone.acceptsDrops = !active
         dropZone.alphaValue = active ? 0.55 : 1
+        projectField.isEnabled = !active
         certificateRow.setControlsEnabled(!active)
         chooseTile.isEnabled = !active
-        recentTile.isEnabled = !active && hasRecentFiles
+        fetchTile.isEnabled = !active
+        savedTile.isEnabled = !active && hasSavedCerts
         zipTile.isEnabled = !active && canBuild
         adbTile.isEnabled = !active && canBuild && !pendingInstallDevices.isEmpty
         spinner.isHidden = !active
@@ -364,7 +403,8 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     }
 
     /// Contextual quick action on the banner: installing over ADB whenever a
-    /// device is connected, otherwise creating the ZIP, otherwise choosing a file.
+    /// device is connected, otherwise creating the ZIP, otherwise prompting for
+    /// the required project name or choosing a file.
     private func updateCTA() {
         guard !isActive else {
             ctaButton.isHidden = true
@@ -382,6 +422,9 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         } else if canBuild {
             ctaButton.title = "Create ZIP"
             ctaButton.action = #selector(makeZip)
+        } else if hasValidCertificate, !hasProject {
+            ctaButton.title = "Enter Project"
+            ctaButton.action = #selector(focusProjectField)
         } else {
             ctaButton.title = "Choose File"
             ctaButton.action = #selector(pick)
@@ -489,26 +532,34 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         case .invalid:
             setStatus("Certificate validation failed. Choose another file.", kind: .error)
         case .valid:
-            setStatus("Ready to create Magisk ZIP or install via ADB", kind: .ready)
-            checkForADBDevice()
+            if hasProject {
+                setStatus("Ready to create Magisk ZIP or install via ADB", kind: .ready)
+            } else {
+                setStatus("Enter a project name to create ZIP or install via ADB", kind: .idle)
+            }
         }
         updateControlsForActivity()
     }
 
     // MARK: Selection
 
-    func selectCertificate(_ url: URL) {
+    func selectCertificate(
+        _ url: URL, displayName: String? = nil, saveAfterValidation: Bool = false
+    ) {
         guard !isActive else { return }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
             !isDirectory.boolValue
         else { return }
 
-        entry = CertificateEntry(url: url, state: .validating)
+        let name = displayName ?? url.lastPathComponent
+        entry = CertificateEntry(
+            url: url, displayName: name, saveAfterValidation: saveAfterValidation,
+            state: .validating)
         dropZone.isHidden = true
         certificateRow.isHidden = false
         certificateRow.configure(
-            name: url.lastPathComponent,
+            name: name,
             meta: fileMetaBadge(for: url),
             subject: "Inspecting certificate…",
             subjectColor: .secondaryLabelColor,
@@ -557,27 +608,33 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     }
 
     private func applyInspection(_ state: CertificateEntry.State, to url: URL, generation: Int) {
-        guard inspectionGeneration == generation, entry?.url == url else { return }
+        guard inspectionGeneration == generation, let current = entry, current.url == url else {
+            return
+        }
         entry?.state = state
         let meta = fileMetaBadge(for: url)
         let path = abbreviatedPath(for: url)
         switch state {
         case .validating:
             certificateRow.configure(
-                name: url.lastPathComponent, meta: meta,
+                name: current.displayName, meta: meta,
                 subject: "Inspecting certificate…", subjectColor: .secondaryLabelColor,
                 pathSummary: path, badge: .neutral("Inspecting…"))
         case .valid(let preview):
             let target = preview.hash.isEmpty ? path : "\(path)  →  \(preview.hash).0"
             certificateRow.configure(
-                name: url.lastPathComponent, meta: meta,
+                name: current.displayName, meta: meta,
                 subject: preview.subject,
                 subjectColor: .secondaryLabelColor,
                 pathSummary: target,
                 badge: preview.expired ? .warning("Expired") : .valid("CA:TRUE"))
+            if current.saveAfterValidation {
+                saveToVault(url, fileName: current.displayName, project: currentProject)
+            }
+            checkForADBDevice()
         case .invalid(let message):
             certificateRow.configure(
-                name: url.lastPathComponent, meta: meta,
+                name: current.displayName, meta: meta,
                 subject: message, subjectColor: .systemRed,
                 pathSummary: path, badge: .error("Invalid"))
         }
@@ -588,6 +645,10 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         guard !isActive else { return }
         inspectionGeneration += 1
         entry = nil
+        if let fetchedTempDir {
+            try? FileManager.default.removeItem(at: fetchedTempDir)
+            self.fetchedTempDir = nil
+        }
         dropZone.isHidden = false
         certificateRow.isHidden = true
         refreshStatus()
@@ -605,7 +666,9 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     }
 
     @objc func makeZip() {
-        guard canBuild, !isActive, let certificate = entry?.url else { return }
+        guard canBuild, !isActive, let current = entry else { return }
+        let certificate = current.url
+        let displayName = current.displayName
         let panel = NSSavePanel()
         panel.title = "Save Magisk ZIP"
         panel.prompt = "Save"
@@ -641,7 +704,7 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
                     self.setSuccessStatus(
                         "Created \(destination.lastPathComponent)\(suffix)\nInstall it in Magisk and reboot your device"
                     )
-                    self.rememberRecent(certificate)
+                    self.saveToVault(certificate, fileName: displayName, project: project)
                     NSWorkspace.shared.activateFileViewerSelecting([destination])
                 }
                 if self.canBuild { self.checkForADBDevice() }
@@ -704,7 +767,9 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     }
 
     private func performADBInstall(device: ADBInstaller.Device) {
-        guard canBuild, !isActive, let certificate = entry?.url else { return }
+        guard canBuild, !isActive, let current = entry else { return }
+        let certificate = current.url
+        let displayName = current.displayName
         let project = currentProject
         let builder = ModuleBuilder(resourcesURL: Bundle.main.resourceURL)
         isInstalling = true
@@ -728,13 +793,15 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
             }
             DispatchQueue.main.async {
                 self?.finishADBInstall(
-                    error: errorMessage, device: device, certificate: certificate)
+                    error: errorMessage, device: device, certificate: certificate,
+                    displayName: displayName, project: project)
             }
         }
     }
 
     private func finishADBInstall(
-        error: String?, device: ADBInstaller.Device, certificate: URL
+        error: String?, device: ADBInstaller.Device, certificate: URL,
+        displayName: String, project: String
     ) {
         isInstalling = false
         updateControlsForActivity()
@@ -747,7 +814,7 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
             alert.runModal()
             return
         }
-        rememberRecent(certificate)
+        saveToVault(certificate, fileName: displayName, project: project)
         setSuccessStatus("Installed on \(device.serial)")
         let alert = NSAlert()
         alert.messageText = "Module Installed"
@@ -781,39 +848,116 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         }
     }
 
-    // MARK: Recent files
+    // MARK: Fetch from Burp Proxy
 
-    private func rememberRecent(_ url: URL) {
-        var recent = UserDefaults.standard.stringArray(forKey: Self.recentDefaultsKey) ?? []
-        recent.removeAll { $0 == url.path }
-        recent.insert(url.path, at: 0)
-        if recent.count > Self.recentLimit { recent.removeLast(recent.count - Self.recentLimit) }
-        UserDefaults.standard.set(recent, forKey: Self.recentDefaultsKey)
+    @objc private func fetchFromBurp() {
+        guard !isActive else { return }
+        let alert = NSAlert()
+        alert.messageText = "Fetch CA Certificate from Burp"
+        alert.informativeText =
+            "Enter the Burp Proxy listener address. Burp2Magisk will download /cert directly."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "Fetch")
+        alert.addButton(withTitle: "Cancel")
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        input.placeholderString = "127.0.0.1:8080"
+        input.stringValue =
+            UserDefaults.standard.string(forKey: Self.burpAddressDefaultsKey) ?? "127.0.0.1:8080"
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let address = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else { return }
+        UserDefaults.standard.set(address, forKey: Self.burpAddressDefaultsKey)
+
+        isFetching = true
+        updateControlsForActivity()
+        setStatus("Fetching CA certificate from \(address)…", kind: .ready)
+
+        BurpCertFetcher.fetch(from: address) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isFetching = false
+                self.updateControlsForActivity()
+                switch result {
+                case .success(let fetched):
+                    if let oldDir = self.fetchedTempDir {
+                        try? FileManager.default.removeItem(at: oldDir)
+                    }
+                    self.fetchedTempDir = fetched.fileURL.deletingLastPathComponent()
+                    if let project = fetched.detectedProject, !project.isEmpty {
+                        self.projectField.stringValue = project
+                        self.projectFieldChanged()
+                    }
+                    self.selectCertificate(
+                        fetched.fileURL, displayName: "cacert.der", saveAfterValidation: true)
+                case .failure(let error):
+                    self.setStatus("Failed to fetch from Burp", kind: .error)
+                    let failAlert = NSAlert()
+                    failAlert.messageText = "Fetch from Burp Failed"
+                    failAlert.informativeText = error.localizedDescription
+                    failAlert.alertStyle = .warning
+                    failAlert.runModal()
+                }
+            }
+        }
+    }
+
+    // MARK: Saved certificates vault
+
+    private func saveToVault(_ url: URL, fileName: String, project: String) {
+        _ = try? certStore.save(from: url, fileName: fileName, project: project)
         updateControlsForActivity()
     }
 
-    @objc private func showRecentMenu() {
-        let paths = UserDefaults.standard.stringArray(forKey: Self.recentDefaultsKey) ?? []
-        guard !paths.isEmpty else { return }
-        let menu = NSMenu()
-        for path in paths {
-            let url = URL(fileURLWithPath: path)
-            let item = NSMenuItem(
-                title: url.lastPathComponent, action: #selector(selectRecent(_:)), keyEquivalent: ""
-            )
-            item.target = self
-            item.toolTip = path
-            item.representedObject = url
-            item.isEnabled = FileManager.default.fileExists(atPath: path)
-            menu.addItem(item)
+    @objc private func showSavedCertsPopover() {
+        guard !isActive else { return }
+        if let existing = savedPopover, existing.isShown {
+            existing.performClose(nil)
+            return
         }
-        menu.popUp(
-            positioning: nil, at: NSPoint(x: 0, y: recentTile.bounds.height), in: recentTile)
-    }
+        let entries = certStore.list()
+        guard !entries.isEmpty else { return }
 
-    @objc private func selectRecent(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        selectCertificate(url)
+        let controller = SavedCertsPopoverController()
+        controller.update(entries: entries)
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = controller
+
+        controller.onSelect = { [weak self, weak popover] saved in
+            popover?.performClose(nil)
+            guard let self else { return }
+            if !saved.project.isEmpty {
+                self.projectField.stringValue = saved.project
+                self.projectFieldChanged()
+            }
+            let url = self.certStore.fileURL(for: saved)
+            self.selectCertificate(url, displayName: saved.fileName)
+        }
+        controller.onDelete = { [weak self, weak controller, weak popover] id in
+            guard let self else { return }
+            try? self.certStore.delete(id: id)
+            let remaining = self.certStore.list()
+            self.updateControlsForActivity()
+            if remaining.isEmpty {
+                popover?.performClose(nil)
+            } else {
+                controller?.update(entries: remaining)
+            }
+        }
+        controller.onClearAll = { [weak self, weak popover] in
+            guard let self else { return }
+            try? self.certStore.clearAll()
+            self.updateControlsForActivity()
+            popover?.performClose(nil)
+        }
+
+        savedPopover = popover
+        popover.show(relativeTo: savedTile.bounds, of: savedTile, preferredEdge: .maxY)
     }
 }
 

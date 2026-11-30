@@ -162,10 +162,65 @@ do {
     try require(
         ADBInstaller.parseDevices("List of devices attached\n").isEmpty, "Expected no devices")
 
+    // SavedCertStore persists copies independently of source files, formats titles, and deletes cleanly.
+    let vault = SavedCertStore(
+        directory: fixture.appendingPathComponent("vault", isDirectory: true))
+    let fixedDate = Date(timeIntervalSince1970: 1_796_083_200)  // 2026-12-01 UTC
+    let tempSource = fixture.appendingPathComponent("temp-ca.der")
+    try FileManager.default.copyItem(at: fixture.appendingPathComponent("ca.der"), to: tempSource)
+    let savedWithProject = try vault.save(
+        from: tempSource, fileName: "cacert.der", project: "ClientA", now: fixedDate)
+    try FileManager.default.removeItem(at: tempSource)
+    try require(
+        FileManager.default.fileExists(atPath: vault.fileURL(for: savedWithProject).path),
+        "Saved cert copy must survive deletion of the original file")
+    try require(
+        savedWithProject.displayTitle == "cacert.der (ClientA) - 2026-12-01",
+        "Unexpected display title: \(savedWithProject.displayTitle)")
+    let savedNoProject = try vault.save(
+        from: fixture.appendingPathComponent("ca.der"), project: "", now: fixedDate)
+    try require(
+        savedNoProject.displayTitle == "ca.der - 2026-12-01",
+        "Unexpected no-project display title: \(savedNoProject.displayTitle)")
+    try require(vault.list().count == 2, "Expected 2 saved certs")
+    try vault.delete(id: savedWithProject.id)
+    try require(vault.list().count == 1, "Delete should remove saved cert")
+    try vault.clearAll()
+    try require(vault.list().isEmpty, "Clear all should empty vault")
+
+    // BurpCertFetcher URL normalization.
+    try require(
+        BurpCertFetcher.certURL(from: "127.0.0.1:8080")?.absoluteString
+            == "http://127.0.0.1:8080/cert",
+        "Expected /cert appended to host:port")
+    try require(
+        BurpCertFetcher.certURL(from: "http://localhost:8081/")?.absoluteString
+            == "http://localhost:8081/cert",
+        "Expected /cert appended to bare HTTP URL")
+    try require(BurpCertFetcher.certURL(from: "   ") == nil, "Blank address must be rejected")
+
+    // Burp .burp project detection from lsof -Fn output.
+    let lsofSample = """
+        p12345
+        f12
+        n/Applications/Burp Suite Professional.app/Contents/Resources/app/burpsuite_pro.jar
+        f44
+        n/Users/tester/Engagements/Acme Mobile 2026.burp
+        f45
+        n/Users/tester/Engagements/Acme Mobile 2026.burp.lock
+        """
+    try require(
+        BurpCertFetcher.parseBurpProjectName(fromLsofOutput: lsofSample) == "Acme Mobile 2026",
+        "Should extract project name from .burp open file")
+    try require(
+        BurpCertFetcher.parseBurpProjectName(fromLsofOutput: "p12345\nf1\nn/tmp/burp.jar\n") == nil,
+        "Temporary Burp project without .burp file should return nil")
+
     print(
         "PASS: DER/PEM, Unicode/quoted paths, ZIP contents, "
             + "invalid/non-CA/bundle/missing input, missing resources, "
-            + "destination preservation, certificate preview, ADB device parsing"
+            + "destination preservation, certificate preview, ADB device parsing, "
+            + "saved cert vault, Burp URL normalization"
     )
 } catch {
     fputs("FAIL: \(error.localizedDescription)\n", stderr)

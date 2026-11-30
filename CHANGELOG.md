@@ -1,14 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
-- Add an optional **Project** label above the metric cards. When set, it is woven into the
+- Add a required **Project Name** field above the certificate card. It is woven into the
   Magisk module's id and display name (e.g. `Burp CA - Client ABC Pentest (<hash>)`), so
   certificates for different engagements install as separate modules and are easy to tell
   apart in the Magisk app's module list. The last-used project name is remembered between
   launches. The project text is passed to the packaging script as plain data (via `printf`,
   never a shell heredoc) and has its control characters, including newlines, stripped before
   use, so it can neither execute shell syntax nor corrupt `module.prop`'s one-key-per-line format.
+- Add **Fetch Burp** Quick Action to download `/cert` directly from a local Burp Proxy listener
+  (bypassing macOS system proxy settings) and auto-detect the project name from open local
+  Burp Pro `.burp` files via `lsof`.
+- Replace path-only Recent files with a **Saved Certs** vault (`~/Library/Application Support/Burp2Magisk/SavedCerts/`)
+  storing copies of validated public CA certificates as `filename (project) - yyyy-MM-dd`, with
+  per-item delete and Clear All controls.
+- Document software and ADB requirements in `README.md` and refresh the app screenshot.
 
 ## 1.1.1
 

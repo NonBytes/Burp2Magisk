@@ -49,6 +49,9 @@ enum Theme {
     static let tileBlue = TileTint(
         background: dynamic(light: rgb(0xEAF1FE), dark: rgb(0x273349)),
         content: dynamic(light: rgb(0x3B7DED), dark: rgb(0x86ABF6)))
+    static let tileRose = TileTint(
+        background: dynamic(light: rgb(0xFCEAF0), dark: rgb(0x412432)),
+        content: dynamic(light: rgb(0xD94B7A), dark: rgb(0xF58FB0)))
     static let tileLavender = TileTint(
         background: dynamic(light: rgb(0xEFEDFD), dark: rgb(0x2E2A4C)),
         content: dynamic(light: rgb(0x6A5AE0), dark: rgb(0xA79BF8)))

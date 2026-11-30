@@ -4,9 +4,9 @@ A native Swift/AppKit macOS app that converts a Burp Suite CA certificate (`.der
 
 ![Burp2Magisk macOS](docs/images/macos-app.png)
 
-## Download v1.1.1
+## Download v1.2.0
 
-Download [Burp2Magisk-macOS.zip](https://github.com/NonBytes/Burp2Magisk/releases/download/v1.1.1/Burp2Magisk-macOS.zip) from [GitHub Releases](https://github.com/NonBytes/Burp2Magisk/releases/latest) for **macOS 12+ on Apple Silicon (arm64)**. No Python or Homebrew required.
+Download [Burp2Magisk-macOS.zip](https://github.com/NonBytes/Burp2Magisk/releases/download/v1.2.0/Burp2Magisk-macOS.zip) from [GitHub Releases](https://github.com/NonBytes/Burp2Magisk/releases/latest) for **macOS 12+ on Apple Silicon (arm64)**. No Python or Homebrew required.
 
 To verify the download checksum, place `Burp2Magisk-macOS.zip` and `SHA256SUMS.txt` in the same folder and run:
 
@@ -16,10 +16,12 @@ shasum -a 256 -c SHA256SUMS.txt
 
 ## Features
 
-- **Single-certificate workflow**: Drag and drop a `.der` or `.pem` CA certificate, pick one via **Choose File**, or reopen from **Recent**.
+- **Single-certificate workflow**: Drag and drop a `.der` or `.pem` CA certificate, pick one via **Choose File**, download directly via **Fetch Burp**, or restore from **Saved Certs**.
+- **Fetch directly from Burp Proxy**: Click **Fetch Burp** to download `/cert` from your local Burp listener (default `127.0.0.1:8080`, bypassing macOS system proxy settings). For Burp Suite Pro disk projects (`.burp`), Burp2Magisk also auto-detects and fills in the project name automatically.
+- **Saved Certs vault**: Archives copies of validated public CA certificates locally in `~/Library/Application Support/Burp2Magisk/SavedCerts/` (`filename (project) - yyyy-MM-dd`) so you can reuse or delete them even if the original file in `Downloads` is removed.
+- **Required project label**: Every module is tagged with a **Project Name** (e.g. a client or engagement) woven into the Magisk module ID and display name, keeping engagements easy to track and allowing separate modules to coexist without overwriting one another.
 - **Live certificate inspection**: Validates X.509 `Basic Constraints: CA:TRUE`, rejects malformed files, PEM bundles, and private keys, and displays live **CA Status**, **Expiration**, **Subject Hash** (`<subject_hash_old>.0`), file format/size, and subject details before packaging.
 - **Magisk module export**: Builds a ready-to-flash `BurpCA-Magisk.zip` supporting both legacy `/system/etc/security/cacerts` and Android 14+ Conscrypt APEX (`/apex/com.android.conscrypt/cacerts`).
-- **Optional project label**: Tag a certificate with a client or engagement name before building. It's woven into the Magisk module's id and display name, so it shows up in the Magisk app's module list and different projects install as separate modules instead of overwriting one another.
 - **Opt-in one-click ADB install**: Automatically detects authorized `adb` devices (read-only `adb devices`; never modifies the device automatically). Click **Install via ADB** right after selecting a valid certificate to build, push, and run `magisk --install-module`. Rebooting always requires an explicit separate confirmation.
 - **Self-contained & native**: Zero external dependencies; uses macOS built-in `openssl`, `zip`, and `unzip`. Supports both Light and Dark appearances.
 
@@ -35,8 +37,8 @@ shasum -a 256 -c SHA256SUMS.txt
 ## Usage
 
 1. Unzip `Burp2Magisk-macOS.zip`, drag `Burp2Magisk.app` into `/Applications`, and launch it.
-2. Drop your Burp CA certificate (`.der` or `.pem`) into the **CERTIFICATE** card, or click **Choose File**.
-3. Optionally type a **Project** name (e.g. a client or engagement) — it appears in the module's name in the Magisk app, and certificates for different projects install as separate modules.
+2. Enter a **Project Name** (e.g. a client or engagement) — required so modules can be tracked and installed separately in Magisk.
+3. Drop your Burp CA certificate (`.der` or `.pem`) into the **CERTIFICATE** card, click **Choose File**, click **Fetch Burp** (which also auto-fills the project name for local Burp Pro `.burp` files), or pick an archived cert from **Saved Certs**.
 4. Choose either:
    - **Create ZIP** to save `BurpCA-Magisk.zip` and flash it manually in Magisk, or
    - **Install via ADB** (when an authorized rooted Android device is connected via USB debugging) to install directly.
