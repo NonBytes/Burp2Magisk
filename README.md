@@ -23,6 +23,15 @@ shasum -a 256 -c SHA256SUMS.txt
 - **Opt-in one-click ADB install**: Automatically detects authorized `adb` devices (read-only `adb devices`; never modifies the device automatically). Click **Install via ADB** right after selecting a valid certificate to build, push, and run `magisk --install-module`. Rebooting always requires an explicit separate confirmation.
 - **Self-contained & native**: Zero external dependencies; uses macOS built-in `openssl`, `zip`, and `unzip`. Supports both Light and Dark appearances.
 
+## Requirements
+
+- **macOS (Running the app)**: macOS 12 (Monterey) or later on Apple Silicon (`arm64`). Building Magisk module ZIPs requires no extra software (uses macOS built-in `openssl`, `zip`, and `unzip`).
+- **Android (Target device)**: Rooted Android device running **Magisk** (supports both legacy `/system/etc/security/cacerts` and Android 14+ Conscrypt APEX).
+- **One-click ADB install (Optional)**:
+  - **Android SDK Platform Tools (`adb`)** installed on your Mac — e.g. `brew install --cask android-platform-tools` or via Android Studio. Burp2Magisk checks `/opt/homebrew/bin/adb`, `/usr/local/bin/adb`, `~/Library/Android/sdk/platform-tools/adb`, and `PATH`.
+  - **USB debugging** enabled and authorized on the Android device, with **root (`su`) access granted to ADB shell** in Magisk.
+- **Building from source (Optional)**: Xcode Command Line Tools (or Xcode).
+
 ## Usage
 
 1. Unzip `Burp2Magisk-macOS.zip`, drag `Burp2Magisk.app` into `/Applications`, and launch it.
