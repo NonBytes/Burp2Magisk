@@ -39,7 +39,6 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         }
     }
 
-    private static let projectDefaultsKey = "LastProjectName"
     private static let burpAddressDefaultsKey = "LastBurpProxyAddress"
 
     // Header
@@ -150,8 +149,6 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
         projectField.focusRingType = .none
         projectField.font = .systemFont(ofSize: 12.5)
         projectField.placeholderString = "Required — e.g. ClientA (shown in Magisk module list)"
-        projectField.stringValue =
-            UserDefaults.standard.string(forKey: Self.projectDefaultsKey) ?? ""
         projectField.target = self
         projectField.action = #selector(projectFieldChanged)
         projectField.delegate = self
@@ -367,7 +364,6 @@ final class MainWindowController: NSObject, NSTextFieldDelegate {
     }
 
     @objc private func projectFieldChanged() {
-        UserDefaults.standard.set(currentProject, forKey: Self.projectDefaultsKey)
         refreshStatus()
     }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Stop persisting the last-used **Project Name** across app launches so new sessions always start clean and avoid accidentally tagging a new certificate with a previous engagement's name.
+- Add `SECURITY.md` security policy.
+
 ## 1.2.0
 
 - Add a required **Project Name** field above the certificate card. It is woven into the
